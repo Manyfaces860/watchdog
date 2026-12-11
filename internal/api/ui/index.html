@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>watchdog</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel2: #1c2129; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --red: #f85149; --amber: #d29922; --blue: #58a6ff; --gray: #6e7681;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  code, .mono { font-family: var(--mono); }
+
+  header { display: flex; align-items: center; gap: 14px; padding: 14px 22px; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
+  header h1 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: .3px; }
+  header h1 .paw { color: var(--amber); }
+  .spacer { flex: 1; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+  .pill.bad .dot { background: var(--red); }
+  .counts { display: flex; gap: 8px; font-size: 12px; color: var(--muted); }
+  .counts b { color: var(--text); font-weight: 600; }
+
+  main { max-width: 1100px; margin: 0 auto; padding: 20px 22px 60px; }
+
+  button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--border); background: var(--panel2); color: var(--text); padding: 5px 12px; transition: background .12s, border-color .12s; }
+  button:hover:not(:disabled) { background: #262c36; border-color: #484f58; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: #238636; border-color: #2ea043; color: #fff; }
+  button.primary:hover:not(:disabled) { background: #2ea043; }
+  button.danger:hover:not(:disabled) { border-color: var(--red); color: var(--red); }
+  button.ghost { background: transparent; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .card.open { border-color: var(--accent); }
+  .card-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+  .card-head .id { font-weight: 650; font-family: var(--mono); font-size: 14px; }
+  .card-head .cmd { color: var(--muted); font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+  .badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid; text-transform: uppercase; letter-spacing: .4px; }
+  .badge.Running  { color: var(--green); border-color: var(--green); background: rgba(63,185,80,.12); }
+  .badge.Stopped  { color: var(--gray); border-color: var(--gray); background: rgba(110,118,129,.12); }
+  .badge.Backoff  { color: var(--amber); border-color: var(--amber); background: rgba(210,153,34,.12); }
+  .badge.Failed   { color: var(--red); border-color: var(--red); background: rgba(248,81,73,.12); }
+  .badge.Starting, .badge.Stopping { color: var(--blue); border-color: var(--blue); background: rgba(88,166,255,.12); }
+  .health { width: 9px; height: 9px; border-radius: 50%; background: var(--gray); flex: none; }
+  .health.ok { background: var(--green); box-shadow: 0 0 6px rgba(63,185,80,.7); }
+  .health.bad { background: var(--red); box-shadow: 0 0 6px rgba(248,81,73,.7); }
+  .health.pending { background: var(--amber); }
+
+  .meta { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 0 14px 10px; color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  .meta .k { color: #6e7681; }
+  .meta .bad-exit { color: var(--red); }
+  .meta .good-exit { color: var(--green); }
+
+  .actions { display: flex; gap: 6px; padding: 0 14px 12px; flex-wrap: wrap; }
+  .actions button { font-size: 12px; padding: 3px 10px; }
+
+  .logs { border-top: 1px solid var(--border); background: #0a0d11; }
+  .logs-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--panel2); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); }
+  .logs-bar .live { display: inline-flex; align-items: center; gap: 5px; color: var(--green); }
+  .logs-bar .live .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: pulse 1.4s infinite; }
+  .logs-bar.paused .live { color: var(--amber); }
+  .logs-bar.paused .live .dot { background: var(--amber); animation: none; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .logbox { height: 220px; overflow-y: auto; padding: 8px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; }
+  .logbox .line { display: block; }
+  .logbox .stderr { color: #ff7b72; }
+  .logbox .sys { color: var(--muted); font-style: italic; }
+  .logbox .empty { color: #484f58; }
+
+  .empty-state { text-align: center; color: var(--muted); padding: 60px 20px; }
+  .empty-state .big { font-size: 40px; margin-bottom: 8px; }
+
+  /* modal */
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; z-index: 50; }
+  .overlay.show { display: flex; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; width: min(480px, 92vw); padding: 20px; }
+  .modal h2 { margin: 0 0 14px; font-size: 16px; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .field input, .field select { width: 100%; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-family: var(--mono); font-size: 13px; }
+  .field input:focus, .field select:focus { outline: none; border-color: var(--accent); }
+  .row { display: flex; gap: 12px; }
+  .row .field { flex: 1; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
+  /* toasts */
+  #toasts { position: fixed; bottom: 18px; right: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 100; }
+  .toast { background: var(--panel); border: 1px solid var(--red); color: var(--text); border-radius: 8px; padding: 10px 14px; font-size: 13px; max-width: 360px; box-shadow: 0 6px 24px rgba(0,0,0,.5); animation: slidein .18s ease; }
+  .toast.ok { border-color: var(--green); }
+  @keyframes slidein { from { transform: translateX(20px); opacity: 0; } }
+
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } .counts { display: none; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span class="paw">🐕</span> watchdog</h1>
+  <span class="pill" id="health-pill"><span class="dot"></span><span id="health-text">checking…</span></span>
+  <div class="counts" id="counts"></div>
+  <div class="spacer"></div>
+  <button class="primary" id="btn-new">+ New instance</button>
+</header>
+
+<main>
+  <div class="grid" id="grid"></div>
+  <div class="empty-state" id="empty" hidden>
+    <div class="big">🐕</div>
+    <div>No instances yet — create one to get started.</div>
+  </div>
+</main>
+
+<!-- new instance modal -->
+<div class="overlay" id="overlay">
+  <div class="modal" role="dialog" aria-modal="true">
+    <h2>New instance</h2>
+    <div class="field"><label>Instance ID</label><input id="f-id" placeholder="my-app" autocomplete="off"></div>
+    <div class="field"><label>Command</label><input id="f-cmd" placeholder="/usr/bin/my-app" autocomplete="off"></div>
+    <div class="field"><label>Arguments (space-separated)</label><input id="f-args" placeholder="--port 8080 --verbose" autocomplete="off"></div>
+    <div class="row">
+      <div class="field">
+        <label>Restart policy</label>
+        <select id="f-policy">
+          <option value="always" selected>always</option>
+          <option value="on-failure">on-failure</option>
+          <option value="never">never</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Working dir (optional)</label>
+        <input id="f-dir" placeholder="/path/to/dir" autocomplete="off">
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="f-auto" checked> Start immediately</label>
+    <div class="modal-foot">
+      <button class="ghost" id="btn-cancel">Cancel</button>
+      <button class="primary" id="btn-create">Create</button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script>
+'use strict';
+
+// ---------- helpers ----------
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function toast(msg, ok = false) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (ok ? ' ok' : '');
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, opts);
+  let body = null;
+  try { body = await res.json(); } catch (_) {}
+  if (!res.ok) {
+    const msg = body && body.error ? body.error : (res.status + ' ' + res.statusText);
+    throw new Error(msg);
+  }
+  return body;
+}
+
+const post = (path) => api(path, { method: 'POST' });
+
+// ---------- state ----------
+const state = {
+  instances: [],        // Snapshot[]
+  openId: null,         // card with expanded log pane
+  es: null,             // active EventSource
+  paused: false,
+  stick: true,          // auto-scroll
+  busy: new Set(),      // ids with an action in flight
+};
+
+const STATE_ORDER = { Running: 0, Starting: 1, Stopping: 1, Backoff: 2, Failed: 3, Stopped: 4 };
+
+// ---------- rendering ----------
+function healthClass(s) {
+  if (s.state === 'Running') return s.healthy ? 'ok' : 'bad';
+  if (s.state === 'Backoff' || s.state === 'Failed') return 'bad';
+  if (s.state === 'Stopped') return '';
+  return 'pending'; // Starting/Stopping
+}
+
+function metaLine(s) {
+  const parts = [];
+  parts.push(`<span><span class="k">pid</span> ${s.pid || '—'}</span>`);
+  if (s.uptime) parts.push(`<span><span class="k">up</span> ${esc(s.uptime)}</span>`);
+  parts.push(`<span><span class="k">restarts</span> ${s.restartCount}</span>`);
+  if (s.lastExit) {
+    const cls = s.lastExit.code === 0 ? 'good-exit' : 'bad-exit';
+    parts.push(`<span><span class="k">exit</span> <span class="${cls}">${s.lastExit.code}</span></span>`);
+  }
+  if (s.healthDetail) parts.push(`<span title="health">${esc(s.healthDetail)}</span>`);
+  return parts.join('');
+}
+
+function buttonsFor(s) {
+  const id = encodeURIComponent(s.id);
+  const busy = state.busy.has(s.id);
+  const dis = busy ? ' disabled' : '';
+  let b = '';
+  if (s.state === 'Stopped' || s.state === 'Failed') {
+    b += `<button data-act="start" data-id="${s.id}"${dis}>Start</button>`;
+  } else {
+    b += `<button data-act="stop" data-id="${s.id}"${dis}>Stop</button>`;
+  }
+  if (s.state !== 'Stopped') {
+    b += `<button data-act="restart" data-id="${s.id}"${dis}>Restart</button>`;
+  }
+  if (s.state === 'Failed' || s.state === 'Backoff') {
+    b += `<button data-act="reset" data-id="${s.id}"${dis}>Reset</button>`;
+  }
+  b += `<button data-act="logs" data-id="${s.id}">${state.openId === s.id ? 'Hide logs' : 'Logs'}</button>`;
+  b += `<button class="danger" data-act="delete" data-id="${s.id}"${dis}>Delete</button>`;
+  return b;
+}
+
+function cardHTML(s) {
+  const open = state.openId === s.id;
+  const title = `${s.id} — ${s.command}`;
+  return `
+  <div class="card${open ? ' open' : ''}" data-card="${esc(s.id)}" title="${esc(title)}">
+    <div class="card-head">
+      <span class="health ${healthClass(s)}" title="${esc(s.healthDetail || (s.healthy ? 'healthy' : 'not healthy'))}"></span>
+      <span class="id">${esc(s.id)}</span>
+      <span class="badge ${s.state}">${s.state}</span>
+      <span class="cmd" title="${esc(s.command)}">${esc(s.command)}</span>
+    </div>
+    <div class="meta">${metaLine(s)}</div>
+    <div class="actions">${buttonsFor(s)}</div>
+    ${open ? `
+    <div class="logs">
+      <div class="logs-bar${state.paused ? ' paused' : ''}" id="logs-bar">
+        <span class="live"><span class="dot"></span><span id="logs-live-text">${state.paused ? 'paused' : 'live'}</span></span>
+        <span>stdout/stderr</span>
+        <div class="spacer"></div>
+        <button class="ghost" data-act="pause" style="font-size:11px;padding:1px 8px">${state.paused ? 'Resume' : 'Pause'}</button>
+        <button class="ghost" data-act="clear" style="font-size:11px;padding:1px 8px">Clear</button>
+        <button class="ghost" data-act="logs" data-id="${esc(s.id)}" style="font-size:11px;padding:1px 8px">✕</button>
+      </div>
+      <div class="logbox" id="logbox"><span class="empty">connecting…</span></div>
+    </div>` : ''}
+  </div>`;
+}
+
+function render() {
+  const grid = $('#grid');
+  const sorted = [...state.instances].sort((a, b) =>
+    (STATE_ORDER[a.state] ?? 9) - (STATE_ORDER[b.state] ?? 9) || a.id.localeCompare(b.id));
+
+  // preserve open pane if instance vanished
+  if (state.openId && !state.instances.some(i => i.id === state.openId)) {
+    closeStream();
+    state.openId = null;
+  }
+
+  grid.innerHTML = sorted.map(cardHTML).join('');
+  $('#empty').hidden = state.instances.length > 0;
+
+  // counts
+  const c = { Running: 0, Stopped: 0, Backoff: 0, Failed: 0, other: 0 };
+  for (const i of state.instances) {
+    if (i.state in c) c[i.state]++; else c.other++;
+  }
+  $('#counts').innerHTML =
+    `<span><b>${c.Running}</b> running</span>` +
+    `<span><b>${c.Stopped}</b> stopped</span>` +
+    ((c.Backoff + c.Failed) ? `<span style="color:var(--amber)"><b>${c.Backoff + c.Failed}</b> unhealthy</span>` : '');
+
+  // reconnect stream if pane open (innerHTML wiped it)
+  if (state.openId) attachStream(state.openId, false);
+}
+
+// ---------- polling ----------
+async function refresh() {
+  try {
+    state.instances = await api('/api/instances');
+    render();
+  } catch (e) {
+    // server gone (shutdown) — show once
+    $('#health-text').textContent = 'unreachable';
+    $('#health-pill').classList.add('bad');
+  }
+}
+
+async function refreshHealth() {
+  try {
+    const h = await api('/api/health');
+    const pill = $('#health-pill');
+    if (h.status === 'ok') {
+      pill.classList.remove('bad');
+      $('#health-text').textContent = 'healthy';
+    } else {
+      pill.classList.add('bad');
+      $('#health-text').textContent = h.status;
+    }
+  } catch (_) { /* ignore, refresh() handles */ }
+}
+
+// ---------- actions ----------
+async function action(act, id) {
+  const key = id;
+  state.busy.add(key);
+  render();
+  try {
+    if (act === 'delete') {
+      if (!confirm(`Delete instance "${id}"? It will be stopped and removed.`)) return;
+      await api('/api/instances/' + encodeURIComponent(id), { method: 'DELETE' });
+      toast(`deleted ${id}`, true);
+      if (state.openId === id) closeStream();
+    } else {
+      await post(`/api/instances/${encodeURIComponent(id)}/${act}`);
+      toast(`${act} ${id}`, true);
+    }
+    await refresh();
+  } catch (e) {
+    toast(`${act} failed: ${e.message}`);
+  } finally {
+    state.busy.delete(key);
+    render();
+  }
+}
+
+// ---------- log stream ----------
+function closeStream() {
+  if (state.es) { state.es.close(); state.es = null; }
+  state.paused = false;
+  state.stick = true;
+}
+
+function attachStream(id, reset = true) {
+  // one pane at a time
+  if (state.es && state.openId !== id) closeStream();
+  if (state.es) return; // already attached for this id
+
+  const box = $('#logbox');
+  if (reset && box) box.innerHTML = '';
+
+  const es = new EventSource('/api/instances/' + encodeURIComponent(id) + '/stream');
+  state.es = es;
+
+  es.onopen = () => {
+    // server resends last-50 history on every (re)connect → clear dupes
+    const b = $('#logbox');
+    if (b) b.innerHTML = '';
+    const lt = $('#logs-live-text');
+    if (lt) lt.textContent = state.paused ? 'paused' : 'live';
+  };
+
+  es.onmessage = (ev) => {
+    if (state.paused) return;
+    let e;
+    try { e = JSON.parse(ev.data); } catch (_) { return; }
+    const b = $('#logbox');
+    if (!b) return;
+    if (b.querySelector('.empty')) b.innerHTML = '';
+    const line = document.createElement('span');
+    line.className = 'line ' + (e.stream === 'stderr' ? 'stderr' : 'stdout');
+    const t = new Date(e.time);
+    const ts = isNaN(t) ? '' : t.toTimeString().slice(0, 8) + ' ';
+    line.textContent = ts + e.content;
+    b.appendChild(line);
+    // cap DOM nodes
+    while (b.childNodes.length > 800) b.removeChild(b.firstChild);
+    if (state.stick) b.scrollTop = b.scrollHeight;
+  };
+
+  es.onerror = () => {
+    // EventSource auto-reconnects; indicate in UI
+    const lt = $('#logs-live-text');
+    if (lt) lt.textContent = 'reconnecting…';
+  };
+}
+
+function toggleLogs(id) {
+  if (state.openId === id) {
+    closeStream();
+    state.openId = null;
+  } else {
+    closeStream();
+    state.openId = id;
+  }
+  render();
+  if (state.openId) attachStream(state.openId, true);
+}
+
+// ---------- events ----------
+$('#grid').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act;
+  const id = btn.dataset.id;
+
+  if (act === 'logs') { toggleLogs(id); return; }
+  if (act === 'pause') {
+    state.paused = !state.paused;
+    const bar = $('#logs-bar');
+    if (bar) bar.classList.toggle('paused', state.paused);
+    const lt = $('#logs-live-text');
+    if (lt) lt.textContent = state.paused ? 'paused' : 'live';
+    btn.textContent = state.paused ? 'Resume' : 'Pause';
+    if (!state.paused) { const b = $('#logbox'); if (b) b.scrollTop = b.scrollHeight; }
+    return;
+  }
+  if (act === 'clear') { const b = $('#logbox'); if (b) b.innerHTML = '<span class="empty">(cleared)</span>'; return; }
+  action(act, id);
+});
+
+// stick-to-bottom unless user scrolled up
+$('#grid').addEventListener('scroll', (ev) => {
+  const b = ev.target;
+  if (b.id !== 'logbox') return;
+  state.stick = (b.scrollHeight - b.scrollTop - b.clientHeight) < 30;
+}, true);
+
+// ---------- modal ----------
+function openModal() { $('#overlay').classList.add('show'); $('#f-id').focus(); }
+function closeModal() {
+  $('#overlay').classList.remove('show');
+  for (const id of ['f-id', 'f-cmd', 'f-args', 'f-dir']) $('#' + id).value = '';
+  $('#f-policy').value = 'always';
+  $('#f-auto').checked = true;
+}
+
+$('#btn-new').addEventListener('click', openModal);
+$('#btn-cancel').addEventListener('click', closeModal);
+$('#overlay').addEventListener('click', (e) => { if (e.target === $('#overlay')) closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+$('#btn-create').addEventListener('click', async () => {
+  const id = $('#f-id').value.trim();
+  const cmd = $('#f-cmd').value.trim();
+  if (!id) { toast('instance ID is required'); return; }
+  if (!cmd) { toast('command is required'); return; }
+
+  const payload = {
+    id, command: cmd,
+    policy: $('#f-policy').value,
+    autostart: $('#f-auto').checked,
+  };
+  const args = $('#f-args').value.trim();
+  if (args) payload.args = args.split(/\s+/);
+  const dir = $('#f-dir').value.trim();
+  if (dir) payload.dir = dir;
+
+  const btn = $('#btn-create');
+  btn.disabled = true;
+  try {
+    await api('/api/instances', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    toast(`created ${id}`, true);
+    closeModal();
+    await refresh();
+  } catch (e) {
+    toast(`create failed: ${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ---------- boot ----------
+refresh();
+refreshHealth();
+setInterval(refresh, 2000);
+setInterval(refreshHealth, 5000);
+</script>
+</body>
+</html>

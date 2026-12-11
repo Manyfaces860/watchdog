@@ -1,0 +1,51 @@
+{
+  "listen": "127.0.0.1:8787",
+  "instances": [
+    {
+      "id": "ticker-stdout",
+      "command": "sh",
+      "args": ["-c", "while true; do echo \"tick $(date +%s)\"; sleep 1; done"],
+      "policy": "always",
+      "gracePeriod": "3s",
+      "logBufSize": 500,
+      "autostart": true,
+      "backoff": {
+        "minDelay": "500ms",
+        "maxDelay": "10s",
+        "multiplier": 2,
+        "jitterFraction": 0.2,
+        "maxFailures": 5,
+        "resetAfter": "30s"
+      }
+    },
+    {
+      "id": "crashy",
+      "command": "sh",
+      "args": ["-c", "echo starting; sleep 0.2; echo boom >&2; exit 1"],
+      "policy": "on-failure",
+      "gracePeriod": "2s",
+      "logBufSize": 200,
+      "autostart": true,
+      "backoff": {
+        "minDelay": "1s",
+        "maxDelay": "30s",
+        "maxFailures": 5,
+        "resetAfter": "60s"
+      }
+    },
+    {
+      "id": "http-echo",
+      "command": "sh",
+      "args": ["-c", "while true; do echo waiting; sleep 2; done"],
+      "policy": "always",
+      "autostart": false,
+      "health": {
+        "kind": "tcp",
+        "target": "127.0.0.1:9999",
+        "interval": "5s",
+        "timeout": "2s",
+        "failureThreshold": 3
+      }
+    }
+  ]
+}

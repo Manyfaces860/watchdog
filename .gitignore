@@ -1,0 +1,9 @@
+# build artifacts
+watchdog-bin
+*.exe
+*.test
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
